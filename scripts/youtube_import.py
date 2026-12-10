@@ -71,6 +71,45 @@ MAINTAIN_EVERY = 5
 TIMEOUT_IMPORT = 2000   # ~33 min — large transcripts spawn many wiki pages
 TIMEOUT_MAINTAIN = 5000
 
+# SECURITY: YouTube transcripts and video metadata are untrusted external input
+# and may contain prompt-injection payloads. Never invoke `claude` with
+# `--dangerously-skip-permissions` or unrestricted `Bash` access; restrict tool
+# execution to the minimal file operations and repository-scoped KB scripts
+# required by `/kb-import` and `/kb-maintain`.
+CLAUDE_ALLOWED_TOOLS = (
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Skill",
+    # Graph & maintenance scripts invoked by /kb-import and /kb-maintain
+    "Bash(python .claude/skills/kb-query/scripts/disambiguate.py *)",
+    "Bash(python3 .claude/skills/kb-query/scripts/disambiguate.py *)",
+    "Bash(python .claude/skills/kb-query/scripts/neighbors.py *)",
+    "Bash(python3 .claude/skills/kb-query/scripts/neighbors.py *)",
+    "Bash(python .claude/skills/kb-import/scripts/predict-connections.py *)",
+    "Bash(python3 .claude/skills/kb-import/scripts/predict-connections.py *)",
+    "Bash(python .claude/skills/kb-import/scripts/auto-wikilink.py *)",
+    "Bash(python3 .claude/skills/kb-import/scripts/auto-wikilink.py *)",
+    "Bash(python .claude/skills/kb-maintain/scripts/audit.py *)",
+    "Bash(python3 .claude/skills/kb-maintain/scripts/audit.py *)",
+    "Bash(python .claude/skills/kb-maintain/scripts/cluster-detection.py *)",
+    "Bash(python3 .claude/skills/kb-maintain/scripts/cluster-detection.py *)",
+    "Bash(python .claude/skills/kb-maintain/scripts/jaccard-similarity.py *)",
+    "Bash(python3 .claude/skills/kb-maintain/scripts/jaccard-similarity.py *)",
+    "Bash(python .claude/skills/kb-maintain/scripts/adamic-adar.py *)",
+    "Bash(python3 .claude/skills/kb-maintain/scripts/adamic-adar.py *)",
+    "Bash(python .claude/skills/kb-maintain/scripts/common-neighbors.py *)",
+    "Bash(python3 .claude/skills/kb-maintain/scripts/common-neighbors.py *)",
+    # Search index sync (qmd)
+    "Bash(qmd vsearch *)",
+    "Bash(qmd update *)",
+    "Bash(qmd embed*)",
+    # Moving staged transcripts into raw/youtube-transcripts/
+    "Bash(mv transcripts/* ufo-kb/raw/youtube-transcripts/*)",
+)
+
 SKIP_FILES = {"missing.md"}
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -528,11 +567,15 @@ def _run_claude(prompt: str, timeout: int, *, session_id: str, first_call: bool)
     subsequent call uses --resume <uuid> so the model context (skill prompts,
     prior import work) is reused instead of being reloaded per file.
     """
-    cmd = ["claude", "-p", prompt, "--model", MODEL, "--dangerously-skip-permissions"]
+    # SECURITY: Never pass --dangerously-skip-permissions; untrusted YouTube
+    # transcripts can contain prompt-injection instructions. Enforce the
+    # explicit minimal tool allowlist defined in CLAUDE_ALLOWED_TOOLS instead.
+    cmd = ["claude", "-p", prompt, "--model", MODEL]
     if first_call:
         cmd += ["--session-id", session_id]
     else:
         cmd += ["--resume", session_id]
+    cmd += ["--allowedTools", ",".join(CLAUDE_ALLOWED_TOOLS)]
 
     try:
         result = subprocess.run(
